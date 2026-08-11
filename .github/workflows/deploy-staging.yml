@@ -1,0 +1,152 @@
+name: Deploy demo
+
+# Deploys AnyTax's hosted demo of this example app to Cloud Run.
+# Forks don't need this workflow — it requires repository variables
+# (GCP_REGION, GCP_IMAGE) and secrets that only the hosted demo has.
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Cloud Run service to deploy to (blank = partner-mock)"
+        required: false
+        type: string
+      api_url:
+        description: "AnyTax API base URL, e.g. https://api.sandbox.anytax.io (blank = repo variable ANYTAX_API_URL)"
+        required: false
+        type: string
+      partner_slug:
+        description: "Partner slug, e.g. b2c (blank = repo variable ANYTAX_PARTNER_SLUG)"
+        required: false
+        type: string
+      whitelabel_host:
+        description: "White-label origin; {slug} is substituted, e.g. https://{slug}.sandbox.anytax.io (blank = repo variable ANYTAX_WHITELABEL_HOST)"
+        required: false
+        type: string
+      partner_secret:
+        description: "Partner client secret. WARNING: a value typed here is visible in this run's UI — leave blank to use the ANYTAX_PARTNER_SECRET repo secret."
+        required: false
+        type: string
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  IMAGE: ${{ vars.GCP_IMAGE }}
+
+jobs:
+  build:
+    environment: staging
+    runs-on: ubuntu-latest
+    env:
+      # Target Cloud Run service (dispatch input overrides the default).
+      SERVICE: ${{ inputs.service || 'partner-mock' }}
+
+    steps:
+      - name: Check deploy configuration
+        if: ${{ vars.GCP_IMAGE == '' }}
+        run: |
+          echo "::error::This workflow deploys AnyTax's hosted demo and requires repository variables (GCP_REGION, GCP_IMAGE) and secrets; forks don't need it."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - uses: "google-github-actions/auth@v3"
+        with:
+          credentials_json: "${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}"
+
+      - name: Configure Docker
+        # The registry host is the first path segment of the image reference.
+        run: gcloud auth configure-docker "${IMAGE%%/*}" --quiet
+
+      - name: Build the Docker image
+        run: docker build . -t "$IMAGE"
+
+      - name: Push the Docker image
+        run: docker push "$IMAGE"
+
+      - name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ inputs.service || 'partner-mock' }}
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ vars.GCP_IMAGE }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          tag: staging
+          # --allow-unauthenticated: this is a public, user-facing web app.
+          flags: "--allow-unauthenticated"
+
+      - name: Ensure runtime env vars on service
+        env:
+          # Non-secret config. Dispatch inputs win over the repo variables, so a
+          # run can be pointed at another stack without editing them.
+          NODE_ENV: production
+          DEFAULT_API_URL: ${{ vars.ANYTAX_API_URL }}
+          DEFAULT_PARTNER_SLUG: ${{ vars.ANYTAX_PARTNER_SLUG }}
+          DEFAULT_WHITELABEL_HOST: ${{ vars.ANYTAX_WHITELABEL_HOST }}
+          INPUT_API_URL: ${{ inputs.api_url }}
+          INPUT_PARTNER_SLUG: ${{ inputs.partner_slug }}
+          INPUT_WHITELABEL_HOST: ${{ inputs.whitelabel_host }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          DEFAULT_PARTNER_SECRET: ${{ secrets.ANYTAX_PARTNER_SECRET }}
+          INPUT_PARTNER_SECRET: ${{ inputs.partner_secret }}
+        run: |
+          # Inputs are read from the environment, never interpolated into this
+          # script, so a crafted value cannot break out into a shell command.
+          ANYTAX_API_URL="${INPUT_API_URL:-$DEFAULT_API_URL}"
+          ANYTAX_PARTNER_SLUG="${INPUT_PARTNER_SLUG:-$DEFAULT_PARTNER_SLUG}"
+          ANYTAX_WHITELABEL_HOST="${INPUT_WHITELABEL_HOST:-$DEFAULT_WHITELABEL_HOST}"
+          ANYTAX_PARTNER_SECRET="${INPUT_PARTNER_SECRET:-$DEFAULT_PARTNER_SECRET}"
+
+          # A secret passed as a dispatch input is not masked automatically.
+          if [ -n "$INPUT_PARTNER_SECRET" ]; then
+            echo "::add-mask::$INPUT_PARTNER_SECRET"
+          fi
+
+          for pair in "ANYTAX_API_URL:$ANYTAX_API_URL" \
+                      "ANYTAX_PARTNER_SLUG:$ANYTAX_PARTNER_SLUG" \
+                      "ANYTAX_WHITELABEL_HOST:$ANYTAX_WHITELABEL_HOST"; do
+            if [ -z "${pair#*:}" ]; then
+              echo "::error::${pair%%:*} is empty — pass it as a dispatch input or set the repo variable."
+              exit 1
+            fi
+          done
+
+          echo "Deploying with:"
+          echo "  ANYTAX_API_URL=$ANYTAX_API_URL"
+          echo "  ANYTAX_PARTNER_SLUG=$ANYTAX_PARTNER_SLUG"
+          echo "  ANYTAX_WHITELABEL_HOST=$ANYTAX_WHITELABEL_HOST"
+
+          gcloud run services update "$SERVICE" \
+            --region="$REGION" \
+            --project="$CLOUDSDK_CORE_PROJECT" \
+            --update-env-vars="^|^NODE_ENV=${NODE_ENV}|ANYTAX_API_URL=${ANYTAX_API_URL}|ANYTAX_PARTNER_SLUG=${ANYTAX_PARTNER_SLUG}|ANYTAX_WHITELABEL_HOST=${ANYTAX_WHITELABEL_HOST}|SESSION_SECRET=${SESSION_SECRET}|ANYTAX_PARTNER_SECRET=${ANYTAX_PARTNER_SECRET}"
+
+      - name: Route 100% traffic to latest revision
+        run: |
+          gcloud run services update-traffic "$SERVICE" \
+            --region="$REGION" \
+            --project="$CLOUDSDK_CORE_PROJECT" \
+            --to-latest
+
+      - name: Notify Slack
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+          WEBHOOK_URL: ${{ secrets.SLACK_DEPLOY_WEBHOOK_URL }}
+          GH_SHA: ${{ github.sha }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then echo "No Slack webhook configured, skipping"; exit 0; fi
+          SHORT_SHA=$(echo "$GH_SHA" | cut -c1-7)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          if [ "$STATUS" = "success" ]; then ICON="✅"; else ICON="❌"; fi
+          PAYLOAD=$(jq -n \
+            --arg icon "$ICON" \
+            --arg service "$SERVICE" \
+            --arg sha "$SHORT_SHA" \
+            --arg msg "$COMMIT_MSG" \
+            --arg actor "$GH_ACTOR" \
+            --arg url "https://github.com/${GH_REPOSITORY}/actions/runs/${GH_RUN_ID}" \
+            '{text: "\($icon) *\($service)* deploy\n• Commit: `\($sha)` \($msg)\n• By: \($actor)\n• <\($url)|View run>"}')
+          curl -s -X POST "$WEBHOOK_URL" -H 'Content-Type: application/json' -d "$PAYLOAD"
