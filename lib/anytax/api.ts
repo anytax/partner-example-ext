@@ -4,6 +4,8 @@ import type {
   Question,
   NavSection,
   SectionQuestion,
+  EurAnswer,
+  EurPreview,
   FilingResponse,
   FilingStatus,
   IdentityVerificationStatus,
@@ -41,15 +43,24 @@ export interface ScenarioWithFilings {
   name: TranslationDto | null
   description: TranslationDto | null
   year: number
+  /** The return the scenario files: income tax (which can include an EÜR) or the EÜR on its own. */
+  formType: 'ESt' | 'EUER'
   version: number
   status: 'active' | 'review' | 'inactive'
   deadline: string | null
   filings: ScenarioFiling[]
 }
 
+export interface PrefillWarning {
+  /** The field that was not applied; `eur` fields are keyed by their dotted path. */
+  key: string
+  code: string
+  message: string
+}
+
 export interface PrefillSummary {
   applied: number
-  warnings: unknown[]
+  warnings: PrefillWarning[]
 }
 
 export interface PrefillResponse {
@@ -163,6 +174,11 @@ export class AnytaxApiClient {
 
   prefill(filingUUID: string, body: unknown): Promise<PrefillResponse> {
     return this.request('POST', `/api/v1/answer/${filingUUID}/prefill`, body)
+  }
+
+  /** Calculates an EÜR answer without saving it: totals plus what still blocks completing it. */
+  previewEur(filingUUID: string, value: EurAnswer): Promise<EurPreview> {
+    return this.request('POST', `/api/v1/eur/${filingUUID}/preview`, value)
   }
 
   // ─── Filings ─────────────────────────────────────────────────────────────────

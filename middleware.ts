@@ -21,7 +21,8 @@ export async function middleware(request: NextRequest) {
 
   if (!session && !isLogin) {
     const login = new URL('/login', request.url)
-    login.searchParams.set('next', pathname)
+    // Keep the query string: the AnyTax return URL arrives with parameters.
+    login.searchParams.set('next', pathname + request.nextUrl.search)
     return NextResponse.redirect(login)
   }
 

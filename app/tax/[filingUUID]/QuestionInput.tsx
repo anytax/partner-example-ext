@@ -15,6 +15,7 @@ import { InstancesInput } from './inputs/InstancesInput'
 import { AddAnotherInput } from './inputs/AddAnotherInput'
 import { WageTaxInput } from './inputs/WageTaxInput'
 import { CapitalIncomeInput } from './inputs/CapitalIncomeInput'
+import { EurInput, eurValue } from './inputs/EurInput'
 
 // ─── buildValue ───────────────────────────────────────────────────────────────
 
@@ -117,6 +118,11 @@ export function buildValue(question: Question, formData: FormData): SubmitValue 
       }
       return v as SubmitValue
     }
+    case 'eur':
+      return eurValue(
+        formData.get('eur') as string,
+        formData.get('eurStatus') === 'complete' ? 'complete' : 'draft',
+      )
     case 'info':
       return { type, acknowledged: true }
     default:
@@ -168,6 +174,25 @@ function getDummyAnswer(question: Question): QuestionAnswer {
       return { type, taxClass: 'I', certificationPeriodStart: `${taxYear}-01-01`, certificationPeriodEnd: `${taxYear}-12-31`, grossWages: 52000, incomeTaxWithheld: 8500, solidaritySurcharge: 0 }
     case 'capitalIncome':
       return { type, totalCapitalIncome: 1000, gainsFromShareSales: 0, optionPremiumsAndForwardGains: 0, protectedOldSharesGains: 0, previousYearsAllowance: 0, substituteAssessmentBasis: 0, nonCompensatedLoss: 0, nonCompensatedLossShares: 0, forwardTransactionLoss: 0, specialLosses: 0, saversLumpSumUsed: 801, capitalGainsTax: 263, solidaritySurcharge: 14, churchTaxOnCapitalGains: 0, foreignTaxesCredited: 0, foreignTaxCreditableNotCredited: 0, fictitiousForeignWithholding: 0 }
+    case 'eur':
+      return {
+        type,
+        status: 'draft',
+        business: {
+          name: 'Demo Digital Services',
+          activity: 'Softwareentwicklung',
+          kind: 'freelancer',
+          owner: 'person_a',
+          closed: 'no',
+          propertyWithdrawn: false,
+          address: { street: 'Musterstraße', houseNumber: '12', zipCode: '10115', city: 'Berlin' },
+        },
+        kleinunternehmer: false,
+        amounts: { se_revenue_vat_taxable: 62000, se_vat_collected: 11780, exp_telecom: 600 },
+        commute: { declaredNone: true },
+        homeOffice: { answer: 'no' },
+        goodsTaken: { answer: 'no' },
+      }
     default:
       return { type: 'empty' }
   }
@@ -234,6 +259,8 @@ export function QuestionInput({
         return <WageTaxInput input={inp} answer={asAnswer(ans, 'wageTax')} />
       case 'capitalIncome':
         return <CapitalIncomeInput answer={asAnswer(ans, 'capitalIncome')} />
+      case 'eur':
+        return <EurInput answer={asAnswer(ans, 'eur')} />
       case 'info':
         return null
       default:

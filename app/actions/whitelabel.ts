@@ -12,6 +12,7 @@ import {
   savePrefillGroupOverrides,
   setTestEmail,
   type DemoProfile,
+  type PrefillOverrides,
 } from '@/lib/demo-user'
 import {
   PREFILL_GROUP_CATALOG,
@@ -128,7 +129,7 @@ export async function updateWlProfile(
 }
 
 /**
- * Save an edited demo-figure group (self-employment / crypto). Values are
+ * Save an edited demo-figure group (EÜR / crypto). Values are
  * validated against the field catalog; empty fields are omitted from the
  * payload entirely. Edits live in a cookie, like the profile.
  */
@@ -172,16 +173,21 @@ export async function updatePrefillGroup(
       case 'json':
         try {
           const parsed = JSON.parse(raw)
-          if (!Array.isArray(parsed)) throw new Error('not an array')
+          if (typeof parsed !== 'object' || parsed === null) throw new Error('not an object')
           values[field.key] = parsed
         } catch {
-          return { error: `${field.key} must be a JSON array` }
+          return { error: `${field.key} must be a JSON object or array` }
         }
         break
     }
   }
 
-  const overrides = await getPrefillGroupOverrides()
+  // Rebuilt from the catalog so a group the API no longer has does not linger in the cookie.
+  const saved = await getPrefillGroupOverrides()
+  const overrides: PrefillOverrides = {}
+  for (const name of Object.keys(PREFILL_GROUP_CATALOG) as PrefillGroupName[]) {
+    if (saved[name]) overrides[name] = saved[name]
+  }
   await savePrefillGroupOverrides({ ...overrides, [group]: values })
   revalidatePath('/wl/dashboard')
   return { saved: true }
@@ -261,9 +267,19 @@ export async function startWhiteLabelFiling(
       target.filingUUID ?? (await findOrCreateFiling(token, scenario)).filingUUID
 
     // Every group the endpoint accepts: the editable personal profile plus the
-    // (also editable) self-employment and crypto demo figures.
+    // (also editable) EÜR and crypto demo figures.
     const overrides = await getPrefillGroupOverrides()
-    await prefillFiling(token, targetUUID, buildDemoPrefillPayload(profile, targetYear, overrides))
+    const prefill = await prefillFiling(
+      token,
+      targetUUID,
+      buildDemoPrefillPayload(profile, targetYear, overrides),
+    )
+    // The call is best effort: whatever the API could not use comes back here, not as an error.
+    // Only key and code are logged — a warning's message can quote the value that was sent.
+    console.log(
+      `[white-label] prefill applied ${prefill.applied}, warnings:`,
+      JSON.stringify(prefill.warnings.map(({ key, code }) => ({ key, code }))),
+    )
 
     // The filing route needs year + section + subsection + question; a bare
     // /filing/{uuid} has no page behind it.

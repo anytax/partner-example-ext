@@ -4,9 +4,9 @@ A runnable reference implementation of both AnyTax partner integration models,
 built as a small but realistic partner product: **FinanceApp**, a fictional
 finance app that renders the entire tax filing in its own UI through the
 Partner API, and **PartnerPortal**, a fictional portal that hands its users off
-to a partner-branded AnyTax app via single-sign-on. Every API call described in
-the AnyTax partner documentation is implemented here, server-side, in plain
-TypeScript you can step through.
+to a partner-branded AnyTax app via single-sign-on. The API calls both flows are
+built from are implemented here, server-side, in plain TypeScript you can step
+through. Checked against version 1.18.26 of the AnyTax public API.
 
 > **This is a demonstration and test application only.** It is not production
 > code, it holds no real customer data, and all credentials in it are demo
@@ -21,7 +21,7 @@ TypeScript you can step through.
 | Who renders the filing UI | **You.** Questions, answers, navigation, calculation, and confirmation are all fetched via the Partner API and rendered by your product (`app/tax/*`) | **AnyTax.** The user files on your branded AnyTax app at `https://{slug}.…` |
 | What the user sees of AnyTax | Nothing — they never leave your product | The white-label app, themed to your brand |
 | Handoff | None | Your backend authenticates the user, opens + prefills a return, mints a **single-use, 60-second SSO code**, and 302-redirects the browser |
-| Integration surface | The full Partner API: scenarios, filing, questions, answers, calculation, confirm, identity verification | Partner auth, filing, prefill, SSO mint — five server-side calls |
+| Integration surface | The whole filing flow of the Partner API: scenarios, filing, prefill, questions, answers (including the Anlage EÜR), calculation, identity verification, confirm | Partner auth, filing, prefill, SSO mint — five server-side calls — plus the return to your product |
 | Best for | Partners who want to own the UX end-to-end | Partners who want filing live quickly under their brand |
 
 Each model has its own in-depth guide — endpoints, error branches, security
@@ -99,7 +99,8 @@ app/
   dashboard/            FinanceApp dashboard — start or resume a filing
   tax/                  Partner-rendered filing UI: question player, every input
                         type, calculation, confirmation, identity verification
-  wl/                   PartnerPortal dashboard, SSO handoff, post-filing status
+  wl/                   PartnerPortal dashboard, SSO handoff, the page the
+                        user returns to from AnyTax
   actions/              Server actions: auth, API-only orchestration, the
                         white-label handoff (startWhiteLabelFiling)
   api/anytax/           Thin authenticated proxy the FinanceApp UI calls
@@ -115,13 +116,18 @@ docs/
 
 ## What this example does not cover
 
-- Cross-year prefill endpoints
+- Cross-year prefill endpoints, and reading back or removing a prefill
+- Import from ELSTER (`/api/v1/vast/*`)
+- Supporting documents (`/api/v1/filing/{filingUUID}/documents`)
+- The pre-signup eligibility check (`/api/v1/filing-eligibility-check/*`)
+- A full form for the Anlage EÜR — the API-only demo edits it as JSON
 - Production hardening: rate limiting, CSRF protection, monitoring, secret
   rotation automation
 
 The prefill demos send **all three field groups** the endpoint accepts —
-`personal`, `selfEmployment` and `crypto` — every field editable in the
-PartnerPortal dashboard, typed per the API contract.
+`personal`, `eur` and `crypto` — every field editable in the
+PartnerPortal dashboard, typed per the API contract. The `eur` group is the
+Anlage EÜR from bookkeeping; it applies to income-tax returns of 2024 and 2025.
 
 ## Support
 

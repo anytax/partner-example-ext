@@ -8,13 +8,21 @@ import { AppBrand } from '@/app/components/AppBrand'
 const DONE_STATUSES = ['submitted', 'processed']
 
 /**
- * "You're back from AnyTax" landing page.
+ * "You're back from AnyTax" landing page — the page to set as your return URL
+ * in the AnyTax partner dashboard.
  *
- * AnyTax has no return-to-partner redirect — its SSO `returnPath` is sanitised to
- * a same-origin path — so the user reaches this page manually. It reads the filing
- * state back over the partner API to show how the return ended up.
+ * With a return URL set, the white-label app shows a "Back to {partner}" button
+ * that ends the AnyTax session and redirects here with `userId`, `filingUUID`
+ * and `status` appended. Those parameters travel through the browser, so they
+ * only point at a return: the state shown is read back over the partner API.
  */
-export default async function WlDonePage() {
+export default async function WlDonePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ filingUUID?: string }>
+}) {
+  const { filingUUID: returnedFrom } = await searchParams
+
   const session = await getSession()
   if (!session) redirect('/login?next=/wl/done')
 
@@ -67,6 +75,11 @@ export default async function WlDonePage() {
                 <div>
                   <p className="text-sm font-medium text-text-primary">
                     Tax year {filing.year}
+                    {filing.uuid === returnedFrom && (
+                      <span className="ml-3 inline-flex items-center rounded-full bg-brand-primary-soft px-3 py-1 text-xs font-medium text-text-primary">
+                        You just came back from this return
+                      </span>
+                    )}
                   </p>
                   <p className="font-mono text-xs text-text-tertiary">{filing.uuid}</p>
                 </div>

@@ -136,6 +136,7 @@ export default async function WlDashboardPage() {
                           <div>
                             <p className="text-sm font-medium text-text-primary">
                               Tax year {scenario.year}
+                              {scenario.formType === 'EUER' && ' · EÜR only'}
                               {filing && (
                                 <span
                                   className={`ml-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
@@ -196,10 +197,10 @@ export default async function WlDashboardPage() {
               fields={serializeGroup('crypto')}
             />
             <PrefillGroupForm
-              group="selfEmployment"
-              title="Self-employment demo figures"
-              caption="Synthetic bookkeeping totals — in a real integration these come from your accounting records. Every field is editable; an empty field is omitted from the payload."
-              fields={serializeGroup('selfEmployment')}
+              group="eur"
+              title="EÜR demo figures"
+              caption="Synthetic bookkeeping for the Anlage EÜR — in a real integration these come from your accounting records. Every field is editable; an empty field is omitted from the payload. Applied on income-tax returns that include an EÜR."
+              fields={serializeGroup('eur')}
             />
           </div>
         </div>

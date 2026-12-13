@@ -13,6 +13,7 @@ interface Filing {
 interface Scenario {
   uuid: string
   year: number
+  formType: 'ESt' | 'EUER'
   status: 'active' | 'review' | 'inactive'
   deadline: string | null
   filings: Filing[]
@@ -28,6 +29,11 @@ const STATUS_CLASS: Record<string, string> = {
   active: 'bg-emerald-50 text-emerald-700',
   review: 'bg-amber-50 text-amber-700',
   inactive: 'bg-gray-100 text-text-secondary',
+}
+
+const FORM_TYPE_LABEL: Record<string, string> = {
+  ESt: 'Income tax return',
+  EUER: 'EÜR only',
 }
 
 const FILING_STATUS_LABEL: Record<string, string> = {
@@ -155,6 +161,9 @@ export default function TaxPage() {
                             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${STATUS_CLASS[scenario.status] ?? STATUS_CLASS.inactive}`}
                           >
                             {STATUS_LABEL[scenario.status] ?? scenario.status}
+                          </span>
+                          <span className="text-xs text-text-tertiary">
+                            {FORM_TYPE_LABEL[scenario.formType] ?? scenario.formType}
                           </span>
                         </div>
                         {scenario.deadline && (

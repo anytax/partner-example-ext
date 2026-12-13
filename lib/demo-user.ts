@@ -146,11 +146,9 @@ export async function saveDemoProfile(profile: DemoProfile): Promise<void> {
   jar.set(PROFILE_COOKIE, JSON.stringify(profile), COOKIE_OPTS)
 }
 
-// ─── Prefill group overrides (self-employment / crypto demo figures) ─────────
+// ─── Prefill group overrides (EÜR / crypto demo figures) ─────────────────────
 
-export type PrefillOverrides = Partial<
-  Record<'selfEmployment' | 'crypto', Record<string, unknown>>
->
+export type PrefillOverrides = Partial<Record<'eur' | 'crypto', Record<string, unknown>>>
 
 export async function getPrefillGroupOverrides(): Promise<PrefillOverrides> {
   const jar = await cookies()
