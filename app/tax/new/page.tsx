@@ -35,8 +35,8 @@ export default async function NewFilingPage({
   const filingUUID = data.data.uuid
 
   if (user) {
-    // Send every prefill group the API accepts; the year is unknown here, so
-    // year-gated crypto fields are omitted by the builder.
+    // Send every prefill group the API accepts, shaped for the new filing's tax year.
+    const year = typeof data.data.year === 'number' ? data.data.year : undefined
     await fetch(`${API_URL}/api/v1/answer/${filingUUID}/prefill`, {
       method: 'POST',
       headers: {
@@ -46,7 +46,7 @@ export default async function NewFilingPage({
           ? { 'X-Partner-Slug': process.env.ANYTAX_PARTNER_SLUG }
           : {}),
       },
-      body: JSON.stringify(buildDemoPrefillPayload(user, undefined, await getPrefillGroupOverrides())),
+      body: JSON.stringify(buildDemoPrefillPayload(user, year, await getPrefillGroupOverrides())),
       cache: 'no-store',
     }).catch(() => {})
   }

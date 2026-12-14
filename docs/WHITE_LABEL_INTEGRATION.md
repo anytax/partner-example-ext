@@ -131,9 +131,9 @@ fresh on every handoff.
 curl "$API/api/v1/scenarios" -H "Authorization: Bearer $TOKEN"
 ```
 
-Each scenario is one filable tax year. The response also nests the current user's
-existing `filings` per scenario, so this single call tells you both *what can be filed*
-and *what is already in progress*:
+Each scenario is one return for one tax year. The response also nests the current
+user's existing `filings` per scenario, so this single call tells you both *what can be
+filed* and *what is already in progress*:
 
 ```jsonc
 {
@@ -142,6 +142,7 @@ and *what is already in progress*:
     {
       "uuid": "a1b2c3d4-…",
       "year": 2025,
+      "formType": "ESt",           // ESt = income tax | EUER = the EÜR on its own
       "status": "active",          // active | review | inactive
       "filings": [                  // this user's returns for this year
         { "uuid": "f1e2d3c4-…", "status": "inProgress", "progress": 45 }
@@ -157,6 +158,9 @@ and *what is already in progress*:
   may still carry the user's old filings — show them read-only if you list history.
 - Multiple years can be active at once (e.g. 2024 and 2025). Let the user choose, or
   default to the newest.
+- `formType` says which return the scenario files: `ESt` is the income-tax return
+  (which can include an Anlage EÜR), `EUER` is the EÜR on its own. A year can carry
+  both, so pick by `formType` as well as by `year`.
 - `filings` non-empty → skip step 3 and reuse that filing's `uuid`. This is the
   "continue where you left off" path.
 
@@ -200,13 +204,53 @@ curl -X POST "$API/api/v1/answer/$FILING_UUID/prefill" \
   }'
 ```
 
-The body is grouped (`personal`, `selfEmployment`, `crypto` — see the API reference for
+The body is grouped (`personal`, `eur`, `crypto` — see the API reference for
 every field; this repository's demo sends all three groups, so you can see each one
 arrive in the return). **Everything is optional — send only what you have.** Two rules matter:
 
 - `address` subfields travel together: if you send `address` at all, `street`,
   `houseNumber`, `zipCode`, `city`, `state`, `country` are all required.
 - `taxId` is the 11-digit German Steuer-IdNr, digits only, as a number.
+
+**The `eur` group — the Anlage EÜR from your bookkeeping.** Business income goes into
+`eur`: business details, the VAT status, annual `amounts` keyed by EÜR category code,
+the year-end allowances, assets and trips.
+
+```json
+{
+  "eur": {
+    "business": {
+      "name": "Mustermann Design", "activity": "Grafikdesign", "kind": "freelancer",
+      "owner": "person_a", "closed": "no", "propertyWithdrawn": false,
+      "address": { "street": "Chausseestraße", "houseNumber": "37", "zipCode": "10115", "city": "Berlin" }
+    },
+    "kleinunternehmer": false,
+    "amounts": { "se_revenue_vat_taxable": 62000, "se_vat_collected": 11780, "exp_telecom": 600 },
+    "commute": { "declaredNone": true },
+    "homeOffice": { "answer": "no" },
+    "goodsTaken": { "answer": "no" }
+  }
+}
+```
+
+It follows its own rules — the full field tables are in the API reference:
+
+- **Income-tax returns of 2024 and 2025 only.** Create the filing on an `ESt` scenario
+  of one of those years; on any other filing the block comes back as an `UNKNOWN_KEY`
+  warning keyed `eur`.
+- **Replaced as a whole.** Unlike the other groups, each call replaces the previous
+  EÜR prefill, so always send the complete block. It counts once in `applied`,
+  however many fields it holds.
+- **The user's own EÜR wins.** Once the user has saved the EÜR in the app, later `eur`
+  blocks are skipped with the warning `ALREADY_EDITED`.
+- **Never send calculated amounts** (depreciation, allowances, private use): they come
+  back as `CALCULATED_VALUE` warnings. Send the inputs — assets, trips, the commute.
+- **Stored as a draft.** The user checks the figures and completes the EÜR in the app;
+  whatever you leave out, they enter. `POST /api/v1/eur/{filingUUID}/preview`
+  calculates a block without saving it and lists what is still open — send the
+  block with `"type": "eur"` and `"status": "draft"` added.
+
+The demo's full block lives in [`lib/prefill-demo.ts`](../lib/prefill-demo.ts).
 
 **One header you should not skip:** send `X-Partner-Slug: {your-slug}` on your
 API calls. The "Pre-filled from {your brand}" attribution is resolved from the request's
@@ -228,6 +272,9 @@ without it, prefill still works but the values show up unattributed.
   confirms or edits the value.
 - **Upsert.** Re-sending a field overwrites the previous *unconfirmed* value. Running
   prefill on every handoff is therefore safe and keeps your data fresh.
+- **Read it back, take it back.** `GET /api/v1/answer/{filingUUID}/prefill` returns what
+  is still prefilled and unconfirmed, in the same shape; sending `{"clear": true}`
+  removes it again. Values the user has confirmed or edited stay.
 
 | Response | Meaning | What to do |
 |----------|---------|------------|
@@ -279,7 +326,9 @@ user to your `returnPath`.
 | Goal | returnPath |
 |------|-----------|
 | Filing overview (default, always safe) | `/filing` |
+| Filing overview with one return selected | `/filing?filingUUID={filingUUID}` |
 | Land inside a specific return, on the current question | `/filing/{year}/{filingUUID}/{sectionUuid}/{subsectionUuid}/{questionUuid}` |
+| Supporting documents of a submitted return (enabled for your account on request) | `/filing/{year}/{filingUUID}/documents` |
 
 There is no page at `/filing/{filingUUID}` — the in-return route needs all five
 segments. To build the deep link, resolve the current question and the section that
@@ -295,13 +344,32 @@ a broken deep link. If deep-linking sounds like more than you need, just use `/f
 
 ### After the filing — closing the loop
 
-There is currently no automatic redirect back to your product when the user finishes —
-the sanitiser above intentionally keeps `returnPath` on the AnyTax origin. To show
-filing state back in your product (a "your tax return" widget, status badges), poll with
-the partner API from your backend: repeat step 1 to get a token, then
-`GET /api/v1/filing` and read `status` (`inProgress` → `prepared` →
-`identityVerified` → `inReview` → `submitted`) and `progress`. The reference
-implementation's dashboard does exactly this on every page view.
+**Bringing the user back.** Set a return URL in the AnyTax partner dashboard under
+**Settings** (an absolute `https` URL). The white-label app then shows a
+**"Back to {your name}"** button: it ends the user's AnyTax session and redirects the
+browser to your URL with three query parameters appended — any you already had are kept:
+
+| Parameter | Description |
+|-----------|-------------|
+| `userId` | The AnyTax user id — the `user.id` from step 1 |
+| `filingUUID` | The return the user was working on |
+| `status` | That return's status at that moment |
+
+```
+https://portal.example.com/tax/done?userId=42&filingUUID=550e8400-…&status=inProgress
+```
+
+The parameters travel through the browser, so use them to find the return, not as
+proof of its state — read that from the API. Because the session has ended, the
+user's next visit needs a fresh SSO handoff (step 5). The reference implementation's
+landing page is [`app/wl/done`](../app/wl/done/page.tsx).
+
+**Showing filing state in your product** (a "your tax return" widget, status badges):
+poll with the partner API from your backend. Repeat step 1 to get a token, then read
+`status` (`inProgress` → `prepared` → `identityVerified` → `inReview` → `submitted`)
+from `GET /api/v1/filing`, or `status` and `progress` from the `filings` nested in
+`GET /api/v1/scenarios`. The reference implementation's dashboard does the latter on
+every page view.
 
 ---
 
@@ -315,6 +383,7 @@ implementation's dashboard does exactly this on every page view.
 | `4xx` | `Filing already exists for scenario …` | `POST /filing` | Expected → reuse the existing filing |
 | `400` | `SCENARIO_INACTIVE` | `POST /filing` | Year closed → re-fetch scenarios |
 | `409` | `FILING_READ_ONLY` | prefill | Filing under review/submitted → skip prefill |
+| `200` | warning `ALREADY_EDITED` | prefill | The user has their own EÜR → keep it, your `eur` block was skipped |
 | `410` | gone | prefill | Filing deleted → create a new one |
 | `401`/`404` | — | `sso/token` | Bad credentials / user not yours / user inactive |
 | `429` | rate limited | anywhere (SSO mint: 30/min) | Exponential backoff |

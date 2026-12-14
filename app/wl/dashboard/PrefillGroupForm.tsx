@@ -91,7 +91,7 @@ export function PrefillGroupForm({
               <textarea
                 name={field.key}
                 defaultValue={field.value}
-                rows={2}
+                rows={3}
                 spellCheck={false}
                 className={`${inputClass} h-auto py-2 font-mono text-xs`}
               />

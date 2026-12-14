@@ -29,6 +29,8 @@ export interface AddressValue {
   city: string
   state: string
   country: string
+  /** Optional code from `GET /api/v1/countries`; when sent, `country` comes back as that country's catalogue name. */
+  countryCode?: string
   extraInfo: string | null
 }
 
@@ -94,6 +96,7 @@ export type QuestionInput =
   | { type: 'dropdown'; options: DropdownOptionItem[] }
   | { type: 'wageTax'; taxYear: number }
   | { type: 'capitalIncome' }
+  | { type: 'eur'; taxYear: number }
   | { type: 'instances' }
   | { type: 'addAnother' }
 
@@ -116,6 +119,7 @@ export type QuestionAnswer =
   | { type: 'addAnother'; added: boolean }
   | ({ type: 'wageTax' } & Record<string, unknown>)
   | ({ type: 'capitalIncome' } & Record<string, unknown>)
+  | EurAnswer
   | { type: 'empty' }
 
 // ─── Submit value types (as sent to PUT /answer) ──────────────────────────────
@@ -138,6 +142,25 @@ export type SubmitValue =
   | { type: 'addAnother'; added: boolean }
   | ({ type: 'wageTax' } & Record<string, unknown>)
   | ({ type: 'capitalIncome' } & Record<string, unknown>)
+  | EurAnswer
+
+// ─── Anlage EÜR ───────────────────────────────────────────────────────────────
+
+/**
+ * The Anlage EÜR is one structured answer: business details, amounts by EÜR
+ * category code, year-end allowances, assets and optional sections (see
+ * `EurAnswerDto` in the API reference). It stays a `draft` until every
+ * allowance is answered; only then does the API accept `complete`.
+ */
+export type EurAnswer = { type: 'eur'; status: 'draft' | 'complete' } & Record<string, unknown>
+
+/** The part of `POST /api/v1/eur/{filingUUID}/preview` this demo shows. */
+export interface EurPreview {
+  totals: { income: number; expenses: number; profit: number }
+  /** Codes that still block `status: "complete"`, e.g. `commute_unanswered`. */
+  blockers: string[]
+  canComplete: boolean
+}
 
 // ─── Question ─────────────────────────────────────────────────────────────────
 
@@ -162,6 +185,8 @@ export interface QuestionStatus {
    * Mutually exclusive with `prefilledFromYear`.
    */
   prefilledFromPartner?: string
+  /** Set while the answer holds an unconfirmed value imported from ELSTER. */
+  prefilledFromElster?: boolean
 }
 
 export interface QuestionNavigation {

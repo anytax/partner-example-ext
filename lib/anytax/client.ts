@@ -5,6 +5,8 @@ import type {
   PutAnswerResult,
   OneMoreResult,
   SubmitValue,
+  EurAnswer,
+  EurPreview,
   FilingResponse,
   IdentityVerificationStatus,
 } from './types'
@@ -76,6 +78,17 @@ export class FilingClient {
     const data = await res.json()
     if (!res.ok) throw new AnytaxError(data.error ?? `AnyTax error (${res.status})`)
     return data as OneMoreResult
+  }
+
+  async previewEur(value: EurAnswer): Promise<EurPreview> {
+    const res = await fetch(`${this.base}/eur/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new AnytaxError(data.error ?? `AnyTax error (${res.status})`, data.details)
+    return data as EurPreview
   }
 
   async getSections(): Promise<NavSection[]> {

@@ -21,7 +21,6 @@ const WHITELABEL_HOST = process.env.ANYTAX_WHITELABEL_HOST!
 export type FlowStep =
   | 'auth'
   | 'scenarios'
-  | 'listFilings'
   | 'createFiling'
   | 'prefill'
   | 'navigation'
@@ -48,16 +47,25 @@ export interface ScenarioFiling {
 export interface Scenario {
   uuid: string
   year: number
+  /** The return the scenario files: income tax (which can include an EÜR) or the EÜR on its own. */
+  formType?: 'ESt' | 'EUER'
   status?: string
   name?: { en?: string; de?: string } | null
   /** The current user's filings for this scenario — returned by /scenarios. */
   filings?: ScenarioFiling[]
 }
 
+export interface PrefillWarning {
+  /** The field that was not applied; `eur` fields are keyed by their dotted path. */
+  key: string
+  code: string
+  message: string
+}
+
 /** Shape returned by the prefill endpoint — the field is `applied`, verified against the live API. */
 export interface PrefillResult {
   applied: number
-  warnings: unknown[]
+  warnings: PrefillWarning[]
 }
 
 function requireEnv() {
@@ -172,6 +180,9 @@ export async function listScenarios(token: string): Promise<Scenario[]> {
 /**
  * The scenario to file against: the requested one by uuid, else by year, else
  * the newest. Callers pass a uuid once the user has picked a year in the UI.
+ *
+ * A year can carry two scenarios — the income-tax return and the EÜR on its
+ * own. The demo prefills an income-tax return, so it prefers that one.
  */
 export async function pickScenario(
   token: string,
@@ -185,7 +196,9 @@ export async function pickScenario(
     if (!chosen) throw new WhiteLabelError('That tax year is not available', 'scenarios')
     return chosen
   }
-  return active.find((s) => s.year === opts.preferredYear) ?? active[0]
+  const incomeTax = active.filter((s) => s.formType !== 'EUER')
+  const candidates = incomeTax.length ? incomeTax : active
+  return candidates.find((s) => s.year === opts.preferredYear) ?? candidates[0]
 }
 
 /**
@@ -208,7 +221,7 @@ export async function createFiling(token: string, scenarioUUID: string): Promise
 /** Grouped prefill payload, mirroring the API's request body sections. */
 export interface PrefillPayload {
   personal?: Record<string, unknown>
-  selfEmployment?: Record<string, unknown>
+  eur?: Record<string, unknown>
   crypto?: Record<string, unknown>
 }
 
@@ -248,37 +261,24 @@ export function buildSsoRedirectUrl(ssoCode: string): string {
   return `${origin}/auth/sso?code=${encodeURIComponent(ssoCode)}`
 }
 
-export interface FilingSummary {
-  uuid: string
-  status: string
-  year: number
-  completed: boolean
-  updatedAt: string
-  scenario?: { uuid: string; year: number } | null
-}
-
-export async function listFilings(token: string): Promise<FilingSummary[]> {
-  return bearer<FilingSummary[]>('GET', '/api/v1/filing', token, 'listFilings')
-}
-
 /**
  * Returns the user's filing for this scenario, or creates one.
  *
  * The API rejects a second filing for the same scenario ("Filing already exists"),
  * so an existing one is reused instead of being treated as an error — the user
- * continues where they left off.
+ * continues where they left off. A return opened on an earlier version of the
+ * year's scenario counts too, as long as it files the same kind of return.
  */
 export async function findOrCreateFiling(
   token: string,
   scenario: Scenario,
 ): Promise<{ filingUUID: string; reused: boolean }> {
-  // GET /filing includes soft-deleted returns; reusing one would make every
-  // follow-up call fail with 410 Gone, so they are never candidates.
-  const existing = (await listFilings(token)).find(
-    (f) =>
-      f.status !== 'deleted' &&
-      (f.scenario?.uuid === scenario.uuid || f.year === scenario.year),
-  )
+  // The nested filings include soft-deleted returns; reusing one would make
+  // every follow-up call fail with 410 Gone, so they are never candidates.
+  const existing = (await listScenarios(token))
+    .filter((s) => s.year === scenario.year && s.formType === scenario.formType)
+    .flatMap((s) => s.filings ?? [])
+    .find((f) => f.status !== 'deleted')
   if (existing) return { filingUUID: existing.uuid, reused: true }
 
   return { filingUUID: await createFiling(token, scenario.uuid), reused: false }

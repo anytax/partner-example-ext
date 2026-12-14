@@ -233,7 +233,11 @@ export default function FilingPage({
       afterAnswer()
     } catch (err) {
       const msg = err instanceof AnytaxError ? err.message : 'Failed to save answer'
-      const reason = err instanceof AnytaxError ? (err.details as { validationReason?: string })?.validationReason : undefined
+      // `details` is an object for most answers and a list of reasons for the EÜR.
+      const details: unknown = err instanceof AnytaxError ? err.details : undefined
+      const reason = Array.isArray(details)
+        ? details.join(', ')
+        : (details as { validationReason?: string } | undefined)?.validationReason
       setError({ message: msg, reason })
     }
     setSubmitting(false)
